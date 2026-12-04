@@ -310,8 +310,8 @@ The provider will enforce that all requests are coming from a Tailscale user,
 as well as set various fields on the Caddy user object that can be passed to applications.
 For sites listening only on the Tailscale network interface,
 user access will already be enforced by the tailnet access controls.
-The authentication provider currently only works with connections from user-owned devices.
-It does not currently support connections from [tagged devices].
+By default, the authentication provider only accepts connections from user-owned devices
+and rejects connections from [tagged devices].
 
 For example, in a Caddyfile:
 
@@ -321,6 +321,23 @@ For example, in a Caddyfile:
 }
 ```
 
+To also accept connections from tagged devices, enable `allow_tagged`:
+
+```caddyfile
+:80 {
+  tailscale_auth {
+    allow_tagged
+  }
+}
+```
+
+Tagged devices are owned by their tags rather than a user, so they have no user identity.
+For these connections `user.id` is set to the node's name (e.g. `ci.example.ts.net`),
+`user.tailscale_tags` lists the node's tags, and the user-specific fields
+(`tailscale_login`, `tailscale_user`, `tailscale_name`, `tailscale_profile_picture`) are empty.
+If a backend uses these fields to identify users, check that it handles empty values safely,
+or use a matcher on `{http.auth.user.tailscale_tags}` to limit which tags get access.
+
 The following fields are set on the Caddy user object:
 
 - `user.id`: the Tailscale email-ish user ID
@@ -329,6 +346,8 @@ The following fields are set on the Caddy user object:
 - `user.tailscale_name`: the display name of the Tailscale user
 - `user.tailscale_profile_picture`: the URL of the Tailscale user's profile picture
 - `user.tailscale_tailnet`: the name of the Tailscale network the user is a member of
+- `user.tailscale_node`: the fully qualified name of the connecting node
+- `user.tailscale_tags`: comma-separated ACL tags of the connecting node (empty for user-owned devices)
 
 These values can be mapped to HTTP headers that are then passed to
 an application that supports proxy authentication such as [Gitea] or [Grafana].

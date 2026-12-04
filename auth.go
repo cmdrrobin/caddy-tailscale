@@ -18,6 +18,7 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp/caddyauth"
 	"tailscale.com/client/local"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tsnet"
 )
 
@@ -32,6 +33,11 @@ func init() {
 // that node will be used to identify the user information for inbound requests.
 // Otherwise, it will attempt to find and use the local tailscaled daemon running on the system.
 type Auth struct {
+	// AllowTagged permits requests from tagged nodes.
+	// Tagged nodes are not owned by a user, so they are identified by their node name
+	// rather than a user login. Defaults to false, which rejects tagged nodes.
+	AllowTagged bool `json:"allow_tagged,omitempty"`
+
 	localclient *local.Client
 }
 
@@ -132,20 +138,36 @@ type tsnetListener interface {
 //   - tailscale_name: the user's display name
 //   - tailscale_profile_picture: the user's profile picture URL
 //   - tailscale_tailnet: the user's tailnet name (if the user is not connecting to a shared node)
+//   - tailscale_node: the fully qualified name of the connecting node
+//   - tailscale_tags: comma-separated ACL tags of the connecting node (empty for user-owned nodes)
+//
+// Requests from tagged nodes are rejected unless AllowTagged is set.
+// For tagged nodes the user ID is the node name and the user-specific fields are empty,
+// because tagged nodes are not owned by a user.
 func (ta Auth) Authenticate(w http.ResponseWriter, r *http.Request) (caddyauth.User, bool, error) {
-	user := caddyauth.User{}
-
 	client, err := ta.client(r)
 	if err != nil {
-		return user, false, err
+		return caddyauth.User{}, false, err
 	}
 
 	info, err := client.WhoIs(r.Context(), r.RemoteAddr)
 	if err != nil {
-		return user, false, err
+		return caddyauth.User{}, false, err
 	}
 
-	if len(info.Node.Tags) != 0 {
+	return userFromWhoIs(info, ta.AllowTagged)
+}
+
+// userFromWhoIs builds a caddy User from a Tailscale WhoIs response.
+func userFromWhoIs(info *apitype.WhoIsResponse, allowTagged bool) (caddyauth.User, bool, error) {
+	user := caddyauth.User{}
+
+	if info == nil || info.Node == nil {
+		return user, false, fmt.Errorf("no node information in whois response")
+	}
+
+	tagged := info.Node.IsTagged()
+	if tagged && !allowTagged {
 		return user, false, fmt.Errorf("node %s has tags", info.Node.Hostinfo.Hostname())
 	}
 
@@ -156,19 +178,58 @@ func (ta Auth) Authenticate(w http.ResponseWriter, r *http.Request) (caddyauth.U
 		}
 	}
 
-	user.ID = info.UserProfile.LoginName
+	nodeName := strings.TrimSuffix(info.Node.Name, ".")
 	user.Metadata = map[string]string{
-		"tailscale_login":           strings.Split(info.UserProfile.LoginName, "@")[0],
-		"tailscale_user":            info.UserProfile.LoginName,
-		"tailscale_name":            info.UserProfile.DisplayName,
-		"tailscale_profile_picture": info.UserProfile.ProfilePicURL,
-		"tailscale_tailnet":         tailnet,
+		"tailscale_tailnet": tailnet,
+		"tailscale_node":    nodeName,
+		"tailscale_tags":    strings.Join(info.Node.Tags, ","),
 	}
+
+	if tagged {
+		// Tagged nodes are owned by their tags, not a user. WhoIs reports a shared
+		// placeholder profile for them, so identify them by node name instead.
+		user.ID = nodeName
+		for _, k := range []string{"tailscale_login", "tailscale_user", "tailscale_name", "tailscale_profile_picture"} {
+			user.Metadata[k] = ""
+		}
+		return user, true, nil
+	}
+
+	if info.UserProfile == nil {
+		return user, false, fmt.Errorf("no user profile for node %s", info.Node.Hostinfo.Hostname())
+	}
+
+	user.ID = info.UserProfile.LoginName
+	user.Metadata["tailscale_login"] = strings.Split(info.UserProfile.LoginName, "@")[0]
+	user.Metadata["tailscale_user"] = info.UserProfile.LoginName
+	user.Metadata["tailscale_name"] = info.UserProfile.DisplayName
+	user.Metadata["tailscale_profile_picture"] = info.UserProfile.ProfilePicURL
 	return user, true, nil
 }
 
-func parseAuthConfig(_ httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error) {
+// parseAuthConfig parses the tailscale_auth directive:
+//
+//	tailscale_auth {
+//	    allow_tagged
+//	}
+func parseAuthConfig(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error) {
 	var ta Auth
+
+	h.Next() // consume directive name
+	if h.NextArg() {
+		return nil, h.ArgErr()
+	}
+	for h.NextBlock(0) {
+		switch h.Val() {
+		case "allow_tagged":
+			if h.NextArg() {
+				return nil, h.ArgErr()
+			}
+			ta.AllowTagged = true
+		default:
+			return nil, h.Errf("unrecognized tailscale_auth option: %s", h.Val())
+		}
+	}
 
 	return caddyauth.Authentication{
 		ProvidersRaw: caddy.ModuleMap{
