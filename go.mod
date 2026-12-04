@@ -1,4 +1,4 @@
-module github.com/tailscale/caddy-tailscale
+module github.com/cmdrrobin/caddy-tailscale
 
 go 1.27.4
 

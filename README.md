@@ -34,7 +34,7 @@ In those cases, this plugin may be helpful.
 Use [xcaddy](https://github.com/caddyserver/xcaddy) to build Caddy with the Tailscale plugin included.
 
 ```sh
-xcaddy build v2.9.1 --with github.com/tailscale/caddy-tailscale
+xcaddy build v2.9.1 --with github.com/cmdrrobin/caddy-tailscale
 ```
 
 Alternatively, you can build the included `cmd/caddy` package, or create your own similar package:
@@ -66,7 +66,7 @@ caddy-tailscale includes a Dockerfile for building a Caddy image with the plugin
 This can be built manually, or you can use the pre-built image with:
 
 ```sh
-docker run -it --rm ghcr.io/tailscale/caddy-tailscale
+docker run -it --rm ghcr.io/cmdrrobin/caddy-tailscale
 ```
 
 Mount a custom Caddyfile to `/etc/caddy/Caddyfile` and optionally mount a volume
@@ -76,7 +76,7 @@ to `/config` to persist the default Tailscale state directory:
 docker run -it --rm \
   -e TS_AUTHKEY="tskey-auth-XXX" \
   -v ./custom.caddyfile:/etc/caddy/Caddyfile -v ./config:config \
-  ghcr.io/tailscale/caddy-tailscale
+  ghcr.io/cmdrrobin/caddy-tailscale
 ```
 
 ## Configuration
@@ -180,7 +180,7 @@ For Caddy [JSON config], add the `tailscale` app with fields from [tscaddy.App]:
 [auth key]: https://tailscale.com/kb/1085/auth-keys/
 [oauth client secret]: https://tailscale.com/kb/1215/oauth-clients#register-new-nodes-using-oauth-credentials
 [JSON config]: https://caddyserver.com/docs/json/
-[tscaddy.App]: https://pkg.go.dev/github.com/tailscale/caddy-tailscale#App
+[tscaddy.App]: https://pkg.go.dev/github.com/cmdrrobin/caddy-tailscale#App
 
 ### Logging
 
